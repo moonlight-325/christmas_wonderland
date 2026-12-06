@@ -1,6 +1,6 @@
 [English](README.md) | [한국어](README_KR.md)
 
-# Christmas Wonderland v2.0.0 — 픽셀 크리스마스 데스크톱 프로그램
+# Christmas Wonderland v2.1.0 — 픽셀 크리스마스 데스크톱 프로그램
 
 Python + PySide6 기반 Windows 데스크톱 프로그램입니다. 독립적으로 실행되며(통합 런처와 무관), 아래 기능이 하나의 프로그램으로 동작합니다.
 
@@ -24,7 +24,12 @@ python main.py
 오류가 나면 `data\app.log` 를 확인하세요.
 
 ## EXE 만들기 (Windows 에서)
-`build.bat` 실행 → `dist\ChristmasWonderland\ChristmasWonderland.exe` (v2.0.0도 빌드 스크립트는 그대로입니다.)
+`build.bat` 실행 → `dist\ChristmasWonderland\ChristmasWonderland.exe`
+
+**C++ 눈 물리 엔진 (v2.1.0)**: 데스크톱 눈과 스노우볼 내부 눈의 물리 계산은 C++ 확장 모듈 `_cwnative` 가 합니다. 프로그램 전체 관리와 화면 그리기는 그대로 Python/PySide6 입니다. 기존 Python 엔진(`snow/physics.py`, `snowglobe/physics.py`)은 바뀌지 않은 채 기준 구현이자 대체 경로로 남아 있습니다.
+- `build.bat` 이 PyInstaller 전에 확장 모듈을 빌드합니다(`python setup_native.py build_ext --inplace`). **빌드하는 PC에만** Visual Studio Build Tools("C++를 사용한 데스크톱 개발")가 필요합니다. 런타임(C 런타임)을 정적으로 링크하므로 사용자 PC에는 컴파일러도 Visual C++ 재배포 패키지도 필요 없습니다.
+- 모듈을 불러오지 못하면(없음, 버전 불일치, Python 원본과 상수가 다름) 조용히 Python 엔진으로 시작하고 이유를 `data\app.log` 에 남깁니다. 실행 중 C++ 엔진에서 오류가 나도 Python 엔진으로 전환합니다. 환경변수 `CW_SNOW_BACKEND=python` 으로 Python 엔진을 강제할 수 있습니다.
+- 빌드 확인 `python tools/check_native.py`, 속도 비교 `python tools/bench_native.py`.
 
 ## 저장소 및 라이선스
 - 라이선스: [MIT](LICENSE)
@@ -34,14 +39,16 @@ python main.py
 ## 구조
 ```
 main.py
+native/    C++ 눈 물리 확장(_cwnative) 소스: pyrandom.hpp snow_core.hpp globe_core.hpp cwnative.cpp
+setup_native.py  확장 모듈 빌드 스크립트
 advent/    logic state content launcher fx anim calendar_page reveal_page events settings_window window
 audio/     manager scan(음악 폴더 탐색) sfx
 clockface/ render window
-core/      paths logger logviewer fonts icons dday version geometry(화면 밖 위치 보정) steps(종료 단계 격리) app_controller
+core/      paths logger logviewer fonts icons dday version geometry(화면 밖 위치 보정) steps(종료 단계 격리) app_controller native(C++ 모듈 로더)
 decor/     items lights layer sprites
 settings/  defaults store manager
-snow/      physics(순수 파이썬 물리) matter(질량 보존) melt(기둥별 용해) bodies surfaces winapi overlay engine diag(프레임 진단)
-snowglobe/ catalog model physics sprites render store manager widget
+snow/      physics(순수 파이썬 물리) matter(질량 보존) melt(기둥별 용해) bodies native_sim(C++ 엔진 연결) surfaces winapi overlay engine diag(프레임 진단)
+snowglobe/ catalog model physics native_physics(C++ 엔진 연결) sprites render store manager widget
 snowman/   model world manager render panel
 weather/   spec core controller presets
 widget/    main_widget pixel_ui pixel_extra sprites settings_window auto_weather_page music_panel
@@ -51,7 +58,7 @@ gifts/     어드벤트 선물에 연결할 외부 프로그램 (README.md 참�
 docs/      UI 디자인 규칙, 버전별 진행 기록, 자동 날씨 프리셋 예시
 data/      settings.json 등 (런타임 생성)
 tests/     자동 테스트
-tools/     bench_snow bench_globe generate_advent_images generate_default_music make_icon verify_snow_versions
+tools/     bench_snow bench_globe bench_native check_native generate_advent_images generate_default_music make_icon verify_snow_versions
 ```
 
 ## 데이터 파일 (`data/`)
@@ -96,6 +103,7 @@ python -m unittest tests.test_stage_a tests.test_stage_b tests.test_stage_c test
 python -m unittest tests.test_i18n tests.test_i18n_table tests.test_logviewer tests.test_snowglobe_opt tests.test_snowglobe_v200_features -v
 python -m unittest tests.test_v200_zorder tests.test_v200_snow_layers tests.test_v200_menu_floor -v
 python -m unittest tests.test_frame_diag tests.test_lag_diag tests.test_minimize_release -v
+python -m unittest tests.test_native -v
 python -m unittest tests.test_top_overlay_fit -v
 ```
 `tests.test_top_overlay_fit` 은 PySide6 가 없을 때 가짜 Qt 모듈을 등록하므로 **다른 테스트와 같은 명령에 섞지 말고 따로** 실행하세요.
@@ -115,6 +123,19 @@ python -m unittest tests.test_gui_smoke tests.test_snowman_qt tests.test_step1_e
 
 ## 변경 이력
 과거 버전 항목은 당시 기록입니다. 현재 동작과 다른 항목에는 따로 표시했습니다.
+
+## v2.1.0 — 눈 물리 엔진 C++ 전환
+
+- **C++ 눈 물리 엔진**: 데스크톱 눈(`snow/`)과 스노우볼 내부 눈(`snowglobe/`)의 물리 계산을 C++ 확장 모듈 `_cwnative` 로 옮겼습니다. 눈송이 중력·낙하·바람·돌풍·눈보라·커서 밀기, 눈더미 쌓임·흘러내림·창 이동 시 쏟아짐, 덩어리(parcel) 낙하, 온도에 따른 녹음, 눈사람 연동(`take_snow`/`push_snow`/질량 장부), 스노우볼 흔들기·눈송이 간 충돌·장식 위 쌓임이 대상입니다. 눈사람 월드의 공 물리, UI, 그리기, 날씨, 설정, 사운드는 Python 그대로입니다.
+- **기존 Python 엔진 유지**: `snow/physics.py`, `matter.py`, `melt.py`, `bodies.py`, `snowglobe/physics.py` 는 수정하지 않았고 기준 구현이자 대체 경로입니다. 모듈이 없거나, 버전이 다르거나, Python 원본과 상수가 다르거나, 실행 중 C++ 쪽에서 오류가 나면 Python 엔진으로 전환합니다(`CW_SNOW_BACKEND=python` 으로 강제 가능). 실행 중 전환하면 눈더미는 새로 쌓입니다.
+- **연결 방식**: 눈송이·눈더미·덩어리 상태는 C++ 가 소유하고 프레임당 `step()` 한 번으로 일괄 계산합니다. 그리기 쪽은 `render_flakes()`/`render_parcels()` 로 좌표를 한 번에 받습니다. numpy 는 쓰지 않습니다(바인딩은 CPython C API 직접 사용, 빌드 시 setuptools 만 필요).
+- **같은 동작**: 수식·상수·연산 순서·난수 소비 순서를 원본과 같게 옮겼고, Python `random` 과 비트 호환인 Mersenne Twister, CPython 의 `float //`·`%`·`hash((round(l), round(t)))` 규칙을 그대로 구현했습니다. 같은 시드에서 눈송이·눈더미·덩어리·질량 장부가 샌드박스 비교에서 일치했습니다(커서 시나리오만 `hypot`/`atan2` 마지막 자릿수 차이로 1e-13 수준).
+- **안전장치**: C++ 상수를 Python 원본 상수와 시작 시 대조하고 다르면 Python 엔진을 씁니다. 비정상 입력(NaN/무한대, 비정상적으로 넓은 눈더미)은 예외로 거부해 프로세스가 죽지 않게 했습니다.
+- **빌드**: `build.bat` 이 `setup_native.py` 로 확장 모듈을 빌드한 뒤 PyInstaller 로 묶습니다(`--hidden-import _cwnative`). 정적 C 런타임(`/MT`) 링크라 사용자 PC 에는 컴파일러·VC++ 재배포 패키지가 필요 없습니다. `tools/check_native.py` 로 확인, `tools/bench_native.py` 로 성능 비교합니다.
+- **성능(샌드박스 측정: Linux, Python 3.12, 코어 1개 - Windows 실측 아님)**: 데스크톱 눈 `step()` 은 13~17배 빠릅니다(눈 1000개 1.06→0.07ms, 눈 2290개+눈보라·돌풍·커서 3.22→0.24ms). 그리기 쪽 데이터 읽기까지 합친 프레임당 처리는 4~7배입니다. 스노우볼 12개×눈 600개는 프레임당(step+snapshot) 25.5→2.5ms, p95 48.7→4.6ms, 최대 64.7→6.9ms 로 프레임 시간 흔들림이 크게 줄었습니다. 로그상 앱의 프레임 지연은 눈 계산(평균 1.4ms)이 아니라 창 합성 대기가 대부분이라, 데스크톱 눈만으로 실제 FPS 가 크게 오를 것으로 단정할 수 없고 Windows 에서 `[프레임 요약]` 로그로 확인해야 합니다. 멀티스레딩은 최악 조건에서도 0.5ms 안팎이라 적용하지 않았습니다.
+- **버전**: 2.0.0 → 2.1.0. 버전 정렬 테스트(`test_v200`, `test_v200_snow_layers`)의 기대값을 2.1.0 으로 올렸습니다.
+- **MSVC 빌드 수정**: Windows(한국어, CP949)에서 한글 주석 때문에 MSVC 가 줄바꿈을 잘못 읽어 C4819 와 연쇄 문법 오류가 나던 문제를 `setup_native.py` 의 `/utf-8` 옵션으로 해결했습니다. 또 `/MD`·`/MT` 중복(D9025 경고)을 없애고 정적 CRT(`/MT`)는 그대로 유지합니다. C++ 소스·수식·상수는 바꾸지 않았습니다.
+- **로그 정리**: 느릴 때 따로 나오던 `[렉 진단]`·`[프레임 진단]`·`[덩어리 진단]` 을 `[렉 진단]` 한 건으로 합치고(3초에 한 번 이하), `[프레임 요약]` 은 정상이면 2줄을 30초에 한 번, 느리면 줄마다 짧게 나눈 요약을 5초 구간마다 남깁니다(`snow/diag.py`). 예전 자세한 표는 환경 변수 `CW_DIAG_VERBOSE=1` 로 켭니다.
 
 ## v2.0.0 — 버전 표기 정렬 및 선택 표시 개선
 

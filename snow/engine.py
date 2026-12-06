@@ -1,6 +1,7 @@
 """데스크톱 눈 엔진: 시뮬레이션 + 창 추적 + 모니터별 오버레이를 묶어 관리한다. 위젯 UI 와 독립적으로 동작."""
 from __future__ import annotations
 
+import sys
 import time
 
 from PySide6.QtCore import QElapsedTimer, QObject, Qt, QTimer, Signal
@@ -9,9 +10,10 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from core.logger import get_logger
 from . import winapi
 from .overlay import SnowOverlay
-from .diag import FrameDiag
+from .diag import FrameDiag, lag_report
 from .matter import is_ground
-from .physics import Rect, SnowSim
+from .native_sim import fallback_sim, make_sim
+from .physics import Rect
 from .surfaces import compute_surfaces, visible_decor_rects
 
 log = get_logger("snow")
@@ -29,13 +31,23 @@ MAX_ERRORS = 8
 LAG_LOG_GAP = 3.0        # 렉 진단 로그는 이 시간(초)에 한 번만 남긴다
 
 
+
+def _from_native(tb) -> bool:
+    """예외가 C++ 눈 엔진(snow.native_sim)에서 시작됐는지: 관계없는 오류로 엔진을 바꾸지 않기 위한 확인."""
+    while tb is not None:
+        if tb.tb_frame.f_globals.get("__name__", "").endswith("native_sim"):
+            return True
+        tb = tb.tb_next
+    return False
+
+
 class SnowEngine(QObject):
     gust = Signal(float, float)          # 돌풍 발생 (세기 0~1, 방향 도) - 사운드 시스템 연동용
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self.sim = SnowSim()
+        self.sim = make_sim()          # C++ 엔진 (불러오지 못하면 기존 Python SnowSim)
         self.sim.gust_listeners.append(lambda amp, deg: self.gust.emit(amp, deg))
         self.overlays: list[SnowOverlay] = []
         self.top_overlays: list[SnowOverlay] = []      # 장식 창 위에만 눈을 덧그리는 오버레이 (모니터마다 하나, Windows 전용)
@@ -340,7 +352,7 @@ class SnowEngine(QObject):
             self._fail("틱")
 
     def _diag_report(self):
-        """5초마다 한 번: 틱/paint/창 추적/GC/CPU 를 한 표로 정리해 로그에 남긴다 (읽기 쉬운 [프레임 요약])."""
+        """5초 구간마다 점검: 느리면 틱/paint/창 추적/GC/CPU 를 한 표로, 정상이면 30초에 한 줄로 [프레임 요약]을 남긴다."""
         d = self._diag
         if not d.due():
             return
@@ -356,7 +368,9 @@ class SnowEngine(QObject):
                 "창 추적": "켜짐" if self._track.isActive() else "꺼짐",
                 "일시정지 모니터": len(self._paused_monitors),
             }
-            log.info("%s", d.build(ovs, self.sim, extra))
+            msg = d.summary(ovs, self.sim, extra)       # 정상이면 30초에 한 줄, 느리면 자세한 표
+            if msg:
+                log.info("%s", msg)
             for o in self.overlays + self.top_overlays:
                 o.reset_stat()
         except Exception:
@@ -458,33 +472,19 @@ class SnowEngine(QObject):
         builds = sum(o.cache_builds for o in self.overlays + self.top_overlays)
         for o in self.overlays + self.top_overlays:
             o.cache_hits = o.cache_builds = 0
-        fmt = lambda d: " / ".join("%s %.1f" % (k, v) for k, v in d.items())
-        log.warning("[렉 진단] 프레임 간격 %.1fms (목표 %.1fms)\n"
-                    "계산        %6.1fms : %s\n"
-                    "장식 영역   %6.1fms\n"
-                    "그리기 요청 %6.1fms\n"
-                    "일반 오버레이 %6.1fms (paint 합계)\n"
-                    "장식 오버레이 %6.1fms (paint 합계)\n"
-                    "창 추적     %6.1fms (GUI 처리) / 수집 %6.1fms\n"
-                    "개수        : 눈송이 %d · 눈덩어리 %d · 눈더미 %d · 창 표면 %d · 오버레이 일반 %d/장식 %d\n"
-                    "눈 구간     : %s\n"
-                    "셀          : 합계 %d (최대 %d), 표면 구간 %d\n"
-                    "눈더미 캐시 : 적중 %d · 재생성 %d",
-                    gap_ms, want, step_ms, fmt(self._calc_parts), self._decor_ms, self._update_ms, paint, paint_top,
-                    self._track_ms, self._collect_ms,
-                    len(sim.flakes), len(sim.parcels), len(sim.piles), len(self._win_surfaces),
-                    len(self.overlays), len(self.top_overlays),
-                    fmt(sim.perf), sum(len(p.cells) for p in sim.piles.values()),
-                    max((len(p.cells) for p in sim.piles.values()), default=0),
-                    sum(len(p.segments) for p in sim.piles.values()), hits, builds)
         known = step_ms + self._decor_ms + self._update_ms + paint + paint_top + self._track_ms
-        if gap_ms - known > 20.0:                        # 측정된 구간으로 설명되지 않는 시간: 창 합성/복사, 다른 창 그리기, 이벤트 처리 등
-            ends = [getattr(o, "last_paint_end", 0.0) for o in self.overlays + self.top_overlays]
-            after = (getattr(self, "_tick_t", 0.0) - max(ends)) * 1000.0 if ends and max(ends) else -1.0
-            log.warning("[프레임 진단] 설명되지 않는 시간 %.1fms (간격 %.1fms - 측정합 %.1fms) · 마지막 그리기 끝~이번 틱 %.1fms",
-                        gap_ms - known, gap_ms, known, after)
-        if sim.perf.get("parcels", 0.0) >= 8.0:          # 덩어리 구간이 느릴 때만: 안쪽 어디가 느린지 (ms / 개수)
-            log.warning("[덩어리 진단] %s | 보관함 %d", fmt(sim.pstat), len(sim._reservoir))
+        ends = [getattr(o, "last_paint_end", 0.0) for o in self.overlays + self.top_overlays]
+        after = (getattr(self, "_tick_t", 0.0) - max(ends)) * 1000.0 if ends and max(ends) else -1.0
+        log.warning("%s", lag_report({
+            "gap": gap_ms, "want": want, "step": step_ms, "decor": self._decor_ms, "update": self._update_ms,
+            "paint": paint, "paint_top": paint_top, "track": self._track_ms, "collect": self._collect_ms,
+            "calc": self._calc_parts, "perf": sim.perf, "pstat": sim.pstat, "reservoir": len(sim._reservoir),
+            "flakes": len(sim.flakes), "parcels": len(sim.parcels), "piles": len(sim.piles),
+            "cells": sum(len(p.cells) for p in sim.piles.values()),
+            "cells_max": max((len(p.cells) for p in sim.piles.values()), default=0),
+            "surfaces": len(self._win_surfaces), "ov": len(self.overlays), "ov_top": len(self.top_overlays),
+            "hits": hits, "builds": builds, "after": after if gap_ms - known > 20.0 else -1.0,
+        }))
 
     def _cursor_phys(self):
         """커서의 물리 픽셀 좌표. Windows 는 GetCursorPos, 그 외에는 Qt 좌표 x 배율."""
@@ -625,7 +625,25 @@ class SnowEngine(QObject):
         except Exception:
             self._fail("Z-order 유지")
 
+    def _to_python_engine(self, what: str):
+        """C++ 눈 엔진에서 오류가 나면 같은 설정의 Python 엔진으로 바꿔 계속 실행한다 (눈더미는 새로 쌓인다)."""
+        old = self.sim
+        try:
+            sim = fallback_sim(old)
+            self.sim = sim
+            for o in self.overlays + self.top_overlays:
+                o.sim = sim
+            if self.world is not None:
+                self.world.sim = sim
+            sim.bodies = self.world
+            self._world_seen = -1
+            log.error("C++ 눈 엔진 오류(%s) - Python 엔진으로 전환했습니다", what)
+        except Exception:
+            log.exception("Python 엔진 전환 실패")
+
     def _fail(self, what: str):
+        if getattr(self.sim, "is_native", False) and _from_native(sys.exc_info()[2]):
+            self._to_python_engine(what)
         self._errors += 1
         log.exception("눈 엔진 오류 (%s) %d/%d", what, self._errors, MAX_ERRORS)
         if self._errors >= MAX_ERRORS:

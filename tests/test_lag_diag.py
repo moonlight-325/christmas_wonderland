@@ -8,6 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+# 모듈 로드 시점에 진짜 모듈을 잡아 둔다: test_top_overlay_fit 이 이후에 core.i18n 을 가짜로 바꿔치기하므로, 테스트 안에서 import 하면 가짜를 받는다.
+from core import i18n  # noqa: E402
+from snow.diag import lag_report  # noqa: E402
+
 
 def src(rel):
     return (ROOT / rel).read_text(encoding="utf-8")
@@ -17,52 +21,64 @@ def width(text):
     return sum(2 if ord(c) > 0x2E7F else 1 for c in text)
 
 
-def lag_template():
-    """engine._lag_check 의 [렉 진단] 로그 템플릿을 소스에서 그대로 꺼낸다."""
-    e = src("snow/engine.py")
-    a = e.index('log.warning("[렉 진단]')
-    b = e.index("gap_ms, want, step_ms", a)
-    body = e[a + len("log.warning("):b]
-    parts = re.findall(r'"((?:[^"\\]|\\.)*)"', body)
-    return "".join(parts).replace("\\n", "\n")
+def info(**kw):
+    d = dict(gap=77.0, want=33.3, step=0.1, decor=0.1, update=0.0, paint=6.4, paint_top=1.2, track=1.0, collect=0.9,
+             calc={"커서": 0.0, "눈": 0.0, "눈사람": 0.0}, perf={"peaks": 0.0, "parcels": 0.0}, pstat={"a": 1.0}, reservoir=0,
+             flakes=232, parcels=0, piles=3, cells=1382, cells_max=640, surfaces=2, ov=1, ov_top=1, hits=1019, builds=115, after=62.7)
+    d.update(kw)
+    return d
 
 
 class LagLogFormat(unittest.TestCase):
-    def test_lines_and_labels(self):
-        lines = lag_template().split("\n")
-        self.assertEqual(lines[0], "[렉 진단] 프레임 간격 %.1fms (목표 %.1fms)")
-        labels = ["계산", "장식 영역", "그리기 요청", "일반 오버레이", "장식 오버레이", "창 추적", "개수", "눈 구간", "셀", "눈더미 캐시"]
-        self.assertEqual(len(lines), 1 + len(labels))
-        for label, line in zip(labels, lines[1:]):
-            self.assertTrue(line.startswith(label), (label, line))
-        self.assertIn("(paint 합계)", lines[4])
-        self.assertIn("(paint 합계)", lines[5])
-        self.assertIn("(GUI 처리) / 수집", lines[6])
-        self.assertIn("오버레이 일반 %d/장식 %d", lines[7])
-        self.assertIn("적중 %d · 재생성 %d", lines[10])
+    """느릴 때 [렉 진단]/[프레임 진단]/[덩어리 진단] 세 건으로 갈라져 있던 로그를 한 건(lag_report)으로 합쳤다."""
 
-    def test_value_column_is_aligned_by_display_width(self):
-        for line in lag_template().split("\n")[1:]:
-            label = re.match(r"^(\S+(?: \S+)?)", line).group(1)
-            rest = line[len(label):]
-            gap = len(rest) - len(rest.lstrip(" "))
-            self.assertEqual(width(label) + gap if width(label) < 12 else 12, 12, line)
+    def test_single_record_with_tree_lines(self):
+        lines = lag_report(info()).split("\n")
+        self.assertEqual(lines[0], "[렉 진단] 프레임 간격 77.0ms (목표 33.3ms)")
+        self.assertIn("설명되지 않는 시간 68.2ms", lines[1])
+        self.assertTrue(lines[1].startswith("  ├ "))
+        self.assertTrue(any(l.startswith("  └ ") for l in lines))
+        self.assertIn("마지막 그리기 끝~이번 틱 62.7ms", "\n".join(lines))        # 예전 [프레임 진단] 내용
+        self.assertEqual(len(lines), 8)
 
-    def test_english_template_matches_placeholders(self):
-        ko = lag_template()
-        en = json.loads(src("assets/lang/en.json"))[ko]
-        self.assertEqual(re.findall(r"%[-\d.]*[sdf]", ko), re.findall(r"%[-\d.]*[sdf]", en))
-        self.assertEqual(ko.count("\n"), en.count("\n"))
+    def test_lines_are_short_enough_not_to_wrap(self):
+        """콘솔(약 120칸)에서 앞머리(시각·레벨·이름, 약 31칸)를 빼고도 줄이 꺾이지 않아야 한다."""
+        for txt in (lag_report(info()), lag_report(info(perf={"parcels": 9.5}, pstat={"합치기": 4.0}, reservoir=7))):
+            for line in txt.split("\n")[1:]:
+                self.assertLessEqual(width(line), 84, line)
 
-    def test_log_args_match_template(self):
+    def test_quiet_parts_are_omitted(self):
+        txt = lag_report(info(gap=40.0, after=-1.0))
+        self.assertNotIn("느린 구간", txt)       # 전부 1ms 미만이면 줄을 만들지 않는다
+        self.assertNotIn("보관함", txt)
+        self.assertNotIn("마지막 그리기", txt)
+        self.assertEqual(len(txt.split("\n")), 6)
+
+    def test_slow_parts_and_parcels_are_listed(self):
+        txt = lag_report(info(perf={"parcels": 9.5, "melt": 0.2}, pstat={"합치기": 4.0, "충돌": 3.0}, reservoir=7))
+        self.assertIn("느린 구간  parcels 9.5", txt)
+        self.assertNotIn("melt", txt)
+        self.assertIn("덩어리    합치기 4.0 / 충돌 3.0 | 보관함 7", txt)
+
+    def test_english_templates_exist_and_match(self):
+        import re as _re
+        en = json.loads(src("assets/lang/en.json"))
+        i18n.set_language("en")
+        try:
+                txt = lag_report(info(perf={"parcels": 9.5}, pstat={"a": 1.0}, reservoir=1))
+        finally:
+            i18n.set_language("ko")
+        self.assertIn("[Lag diagnostic]", txt)
+        self.assertIn("Surfaces", txt)
+        for ko, v in en.items():
+            if ko.startswith(("[렉 진단]", "합계  ", "구간(ms)", "그리기  ", "눈    ", "표면  ", "느린 구간", "덩어리  ", "의심  ")):
+                self.assertEqual(_re.findall(r"%[-\d.]*[sdf]", ko), _re.findall(r"%[-\d.]*[sdf]", v), ko)
+
+    def test_engine_logs_one_record(self):
         e = src("snow/engine.py")
-        a = e.index("gap_ms, want, step_ms")
-        b = e.index("hits, builds)", a)
-        args = e[a:b]
-        self.assertIn("self._decor_ms", args)
-        self.assertIn("self._update_ms", args)
-        self.assertIn("paint_top", args)
-        self.assertIn("self._collect_ms", args)
+        self.assertIn("lag_report({", e)
+        self.assertNotIn("[프레임 진단]", e)
+        self.assertNotIn("[덩어리 진단]", e)
 
 
 class TrackingOptimisation(unittest.TestCase):

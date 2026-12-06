@@ -16,8 +16,22 @@ env/
 
 # Build and packaging output
 build/
+# dist/ is PyInstaller output. To commit the final exe, copy it to release/ (not ignored) or use `git add -f`
 dist/
 *.spec
+
+# C++ snow-physics extension binaries (built locally with setup_native.py)
+_cwnative*.pyd
+_cwnative*.so
+*.egg-info/
+*.obj
+*.exp
+*.lib
+*.pdb
+
+# Logs
+*.log
+*.log.*
 
 # IDE and operating-system files
 .vscode/

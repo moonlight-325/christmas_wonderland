@@ -77,7 +77,7 @@ class SnowAboveDecor(unittest.TestCase):
             self.assertIn(token, a)
 
     def test_version_unchanged(self):
-        self.assertIn('__version__ = "2.0.0"', src("core/version.py"))
+        self.assertIn('__version__ = "2.1.0"', src("core/version.py"))
 
 
 if __name__ == "__main__":

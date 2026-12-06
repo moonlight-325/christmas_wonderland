@@ -18,12 +18,12 @@ def _py_files():
 class VersionTest(unittest.TestCase):
     def test_version_is_200(self):
         from core import version
-        self.assertEqual(version.__version__, "2.0.0")
+        self.assertEqual(version.__version__, "2.1.0")      # v2.1.0: 눈 물리 엔진 C++ 전환으로 올림
 
     def test_readme_title_and_changelog(self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("# Christmas Wonderland v2.0.0"))
-        self.assertIn("## v2.0.0", text)
+        self.assertTrue(text.startswith("# Christmas Wonderland v2.1.0"))
+        self.assertIn("## v2.1.0", text)
 
     def test_no_other_current_version_strings(self):
         """실행 코드의 버전 상수는 version.py 한 곳뿐이어야 한다."""

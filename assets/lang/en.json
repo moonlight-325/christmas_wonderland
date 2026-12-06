@@ -674,8 +674,6 @@
   "백업 실패: %s": "Backup failed: %s",
   "오버레이 표시 실패": "Failed to show overlay",
   "눈 오버레이 %d개 준비 (모니터 %d개)": "Prepared %d snow overlays (%d monitors)",
-  "[렉 진단] 프레임 간격 %.1fms (목표 %.1fms)\n계산        %6.1fms : %s\n장식 영역   %6.1fms\n그리기 요청 %6.1fms\n일반 오버레이 %6.1fms (paint 합계)\n장식 오버레이 %6.1fms (paint 합계)\n창 추적     %6.1fms (GUI 처리) / 수집 %6.1fms\n개수        : 눈송이 %d · 눈덩어리 %d · 눈더미 %d · 창 표면 %d · 오버레이 일반 %d/장식 %d\n눈 구간     : %s\n셀          : 합계 %d (최대 %d), 표면 구간 %d\n눈더미 캐시 : 적중 %d · 재생성 %d": "[Lag diagnostic] Frame interval %.1fms (target %.1fms)\nCompute       %6.1fms : %s\nDecor area    %6.1fms\nPaint calls   %6.1fms\nMain overlay  %6.1fms (paint total)\nDecor overlay %6.1fms (paint total)\nWin tracking  %6.1fms (GUI) / collect %6.1fms\nCounts        : flakes %d · clumps %d · piles %d · window surfaces %d · overlays main %d/decor %d\nSnow phases   : %s\nCells         : total %d (max %d), surface segments %d\nPile cache    : hits %d · rebuilds %d",
-  "[덩어리 진단] %s | 보관함 %d": "[Particle diagnostic] %s | reservoir %d",
   "바닥 기준선 변경: %s": "Ground baseline changed: %s",
   "눈 엔진 오류 (%s) %d/%d": "Snow engine error (%s) %d/%d",
   "오류가 반복되어 눈 엔진을 중지합니다 (프로그램은 계속 실행됩니다)": "The snow engine is stopping after repeated errors (the application will continue running)",
@@ -690,5 +688,14 @@
   "autoweather_presets.json 손상 - 빈 목록으로 시작": "autoweather_presets.json is corrupted; starting with an empty list",
   "프리셋 저장 실패: %s": "Failed to save preset: %s",
   "창 모드: %s": "Window mode: %s",
-  "시스템 트레이를 사용할 수 없습니다. 트레이 메뉴 없이 실행됩니다.": "System tray is unavailable. The application will run without the tray menu."
+  "시스템 트레이를 사용할 수 없습니다. 트레이 메뉴 없이 실행됩니다.": "System tray is unavailable. The application will run without the tray menu.",
+  "느린 구간  %s": "Slow parts %s",
+  "덩어리    %s | 보관함 %d": "Parcels   %s | reservoir %d",
+  "[렉 진단] 프레임 간격 %.1fms (목표 %.1fms)": "[Lag diagnostic] Frame interval %.1fms (target %.1fms)",
+  "합계      측정 %.1fms · 설명되지 않는 시간 %.1fms": "Total     measured %.1fms · unexplained %.1fms",
+  "구간(ms)  계산 %.1f · 장식 영역 %.1f · 그리기 요청 %.1f": "Parts(ms) compute %.1f · decor area %.1f · paint requests %.1f",
+  "그리기    paint 일반 %.1f / 장식 %.1f · 창 추적 %.1f (수집 %.1f)": "Painting  normal %.1f / decor %.1f · window tracking %.1f (collect %.1f)",
+  "눈        눈송이 %d · 눈덩어리 %d · 눈더미 %d (셀 %d, 최대 %d)": "Snow      flakes %d · parcels %d · piles %d (cells %d, max %d)",
+  "표면      창 표면 %d · 오버레이 %d/%d · 눈더미 캐시 적중 %d / 재생성 %d": "Surfaces  window surfaces %d · overlays %d/%d · pile cache hits %d / rebuilds %d",
+  "의심      마지막 그리기 끝~이번 틱 %.1fms\n(창 합성/복사나 다른 창 대기)": "Suspect   last paint end to this tick %.1fms\n(window compositing/copy or waiting on other windows)"
 }

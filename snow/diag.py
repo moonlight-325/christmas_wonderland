@@ -6,9 +6,13 @@
 from __future__ import annotations
 
 import gc
+import os
 import time
 
-REPORT_EVERY = 5.0       # 요약 로그 간격(초)
+from core.i18n import tr
+
+REPORT_EVERY = 5.0       # 측정 구간(초): 이 간격으로 모아서 판단한다
+REPORT_OK_EVERY = 30.0   # 정상일 때 한 줄 요약을 남기는 최소 간격(초). 느릴 때는 매 구간 자세한 표를 남긴다
 
 
 def _pct(vals: list, q: float) -> float:
@@ -22,11 +26,23 @@ def _avg(vals: list) -> float:
     return sum(vals) / len(vals) if vals else 0.0
 
 
+def _tree(head: str, rows: list) -> str:
+    """머리 한 줄 + 트리 줄들. 줄이 길어지지 않도록 행 안의 \\n 은 이어지는 줄(│ 들여쓰기)로 나온다."""
+    out = [head]
+    for k, row in enumerate(rows):
+        last = k == len(rows) - 1
+        first, *rest = row.split("\n")
+        out.append(("  └ " if last else "  ├ ") + first)
+        out += [("    " if last else "  │ ") + "  " + r for r in rest]
+    return "\n".join(out)
+
+
 class FrameDiag:
     def __init__(self, want_ms: float = 33.3):
         self.want_ms = want_ms
         self._gc_t = 0.0
         self._gc_on = False
+        self._ok_log_t = None           # 마지막으로 '정상 요약'을 남긴 시각
         self.reset()
 
     # ------------------------------------------------------------------ 수집
@@ -92,6 +108,67 @@ class FrameDiag:
     def due(self, now: float | None = None) -> bool:
         now = time.perf_counter() if now is None else now
         return now - self.t0 >= REPORT_EVERY and len(self.gaps) >= 3
+
+    def summary(self, overlays: list, sim, extra: dict | None = None) -> str | None:
+        """로그에 남길 문장을 돌려준다. 남길 것이 없으면 None. 호출 후 측정값은 항상 초기화된다.
+
+        - 느림: 원인이 보이는 짧은 요약(build_brief, 5줄 안팎)을 매 구간 남긴다. 환경 변수 CW_DIAG_VERBOSE=1 이면 예전의 자세한 표(build).
+        - 정상: 거의 같은 표가 반복되지 않게 두 줄 요약만, REPORT_OK_EVERY 초에 한 번 남긴다.
+        """
+        g = self.gaps
+        if not g or _avg(g) > self.want_ms * 1.15:
+            if os.environ.get("CW_DIAG_VERBOSE") == "1":
+                return self.build(overlays, sim, extra)
+            return self.build_brief(overlays, sim, extra)
+        now = time.perf_counter()
+        if self._ok_log_t is not None and now - self._ok_log_t < REPORT_OK_EVERY:
+            self.reset()
+            return None
+        self._ok_log_t = now
+        n = len(g)
+        wall = max(1e-6, now - self.t0)
+        cpu = time.process_time() - self.cpu0
+        paint = sum(st["sum_ms"] / max(1, n) for _l, st in overlays if st.get("n", 0))
+        text = ("[프레임 요약] 정상 · %.1ffps (목표 %.0f) · 간격 평균 %.1f / p95 %.1f / 최대 %.1fms\n"
+                "  └ 틱 %.1fms · paint %.1fms · CPU %.0f%%"
+                % (n / wall, 1000.0 / self.want_ms, _avg(g), _pct(g, 0.95), max(g), _avg(self.inner), paint, 100.0 * cpu / wall))
+        if sim is not None:
+            text += " · 눈송이 %d · 눈더미 %d" % (len(sim.flakes), len(sim.piles))
+        self.reset()
+        return text
+
+    def build_brief(self, overlays: list, sim, extra: dict | None = None) -> str:
+        """느릴 때의 요약: 표 대신 핵심 수치만, 줄마다 짧게. 호출 후 reset() 한다."""
+        wall = max(1e-6, time.perf_counter() - self.t0)
+        cpu = time.process_time() - self.cpu0
+        g = self.gaps
+        n = len(g)
+        want = self.want_ms
+        over = lambda lim: 100.0 * sum(1 for x in g if x > lim) / max(1, n)
+        ovs = [(label, st) for label, st in overlays if st.get("n", 0)]
+        tot_paint = sum(st["sum_ms"] / max(1, n) for _l, st in ovs)
+        rows = [
+            "간격   평균 %.1f · p95 %.1f · 최대 %.1fms" % (_avg(g), _pct(g, 0.95), max(g)),
+            "초과   목표 %.0f%% · 2배 %.0f%% │ 타이머 지연 평균 %.1f / 최대 %.1fms"
+            % (over(want * 1.15), over(want * 2), _avg(self.late), max(self.late)),
+            "처리   틱 %.1fms · paint %.1fms · GC %.1fms · CPU %.0f%%" % (_avg(self.inner), tot_paint, self.gc_ms, 100.0 * cpu / wall),
+        ]
+        if ovs:
+            rows.append("paint  " + " · ".join("%s %.1f(최대 %.1f)" % (l, st["sum_ms"] / st["n"], st["max_ms"]) for l, st in ovs))
+        if self.track:
+            rows.append("창 추적 %d회 · 평균 %.1f / 최대 %.1fms · 표면 재계산 %d회 (그대로 %d회)"
+                        % (len(self.track), _avg(self.track), max(self.track), self.track_full, self.track_same))
+        if sim is not None:
+            rows.append("눈     눈송이 %d · 눈더미 %d (셀 %d)" % (len(sim.flakes), len(sim.piles), sum(len(p.cells) for p in sim.piles.values())))
+        if extra:
+            items = ["%s %s" % kv for kv in extra.items()]
+            rows += ["환경   " + " · ".join(items[k:k + 3]) for k in range(0, len(items), 3)]
+        verdict = self._verdict(_avg(self.inner), tot_paint, cpu / wall, n, g)
+        main, sep, why = verdict.partition(" (")
+        rows.append("판정   " + main + ("\n(" + why if sep else ""))
+        head = "[프레임 요약] %.1f초 동안 틱 %d회 → %.1ffps (목표 %.0ffps)" % (wall, n, n / wall, 1000.0 / want)
+        self.reset()
+        return _tree(head, rows)
 
     def build(self, overlays: list, sim, extra: dict | None = None) -> str:
         """overlays: [(라벨, stat dict)] / sim: 개수 표시용. 호출 후 reset() 한다."""
@@ -167,3 +244,33 @@ class FrameDiag:
                 else "CPU 도 바쁨 → 파이썬 밖(Qt/다른 스레드/오디오)에서 시간을 씀"
             tips.append("측정되지 않은 시간이 평균 %.1fms (%s)" % (unknown, where))
         return "느림: " + (" · ".join(tips) if tips else "뚜렷한 한 곳이 아니라 여러 곳이 조금씩 느림")
+
+
+# ---------------------------------------------------------------------- 렉 진단 (프레임이 눈에 띄게 늦을 때)
+def lag_report(i: dict) -> str:
+    """렉 진단 로그 한 덩어리를 만든다 (순수 함수, Qt 불필요). 예전에는 [렉 진단]/[프레임 진단]/[덩어리 진단] 세 건으로 갈라져 있었다.
+    줄마다 짧게(콘솔에서 꺾이지 않게) 나눈다.
+
+    i: gap, want, step, decor, update, paint, paint_top, track, collect, calc(dict), perf(dict), pstat(dict), reservoir,
+       flakes, parcels, piles, cells, cells_max, surfaces, ov, ov_top, hits, builds, after(마지막 그리기 끝~이번 틱, 모르면 -1)
+    """
+    gap = i["gap"]
+    known = i["step"] + i["decor"] + i["update"] + i["paint"] + i["paint_top"] + i["track"]
+    head = tr("[렉 진단] 프레임 간격 %.1fms (목표 %.1fms)") % (gap, i["want"])
+    body = [
+        tr("합계      측정 %.1fms · 설명되지 않는 시간 %.1fms") % (known, max(0.0, gap - known)),
+        tr("구간(ms)  계산 %.1f · 장식 영역 %.1f · 그리기 요청 %.1f") % (i["step"], i["decor"], i["update"]),
+        tr("그리기    paint 일반 %.1f / 장식 %.1f · 창 추적 %.1f (수집 %.1f)") % (i["paint"], i["paint_top"], i["track"], i["collect"]),
+        tr("눈        눈송이 %d · 눈덩어리 %d · 눈더미 %d (셀 %d, 최대 %d)") % (
+            i["flakes"], i["parcels"], i["piles"], i["cells"], i["cells_max"]),
+        tr("표면      창 표면 %d · 오버레이 %d/%d · 눈더미 캐시 적중 %d / 재생성 %d") % (
+            i["surfaces"], i["ov"], i["ov_top"], i["hits"], i["builds"]),
+    ]
+    slow = ["%s %.1f" % (k, v) for k, v in {**i["calc"], **i["perf"]}.items() if v >= 1.0]
+    if slow:                                           # 1ms 이상 걸린 구간만 (전부 0.0 인 줄은 남기지 않는다)
+        body.append(tr("느린 구간  %s") % " / ".join(slow))
+    if i["perf"].get("parcels", 0.0) >= 8.0:           # 덩어리 구간이 느릴 때만: 안쪽 어디가 느린지 (ms / 개수)
+        body.append(tr("덩어리    %s | 보관함 %d") % (" / ".join("%s %.1f" % kv for kv in i["pstat"].items()), i["reservoir"]))
+    if gap - known > 20.0 and i["after"] >= 0.0:       # 측정된 구간으로 설명되지 않는 시간: 창 합성/복사, 다른 창 그리기 등
+        body.append(tr("의심      마지막 그리기 끝~이번 틱 %.1fms\n(창 합성/복사나 다른 창 대기)") % i["after"])
+    return _tree(head, body)

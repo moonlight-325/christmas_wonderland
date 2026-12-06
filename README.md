@@ -1,6 +1,6 @@
 [English](README.md) | [한국어](README_KR.md)
 
-# Christmas Wonderland v2.0.0 — Pixel Christmas Desktop App
+# Christmas Wonderland v2.1.0 — Pixel Christmas Desktop App
 
 A Windows desktop application built with Python and PySide6. It runs independently and does not require the integrated launcher.
 
@@ -44,10 +44,20 @@ dist/ChristmasWonderland/ChristmasWonderland.exe
 
 The script also copies the `gifts/` directory beside the executable. The `data/` directory is created at runtime.
 
+### C++ snow physics engine (v2.1.0)
+
+The particle physics of the desktop snow and of the snow inside snow globes runs in a C++ extension module, `_cwnative`. Python still manages the whole application and PySide6 still draws everything; only the snow calculation moved to C++. The original Python engine (`snow/physics.py`, `snowglobe/physics.py`) is kept unchanged as the reference implementation and as the fallback.
+
+- `build.bat` builds the extension (`python setup_native.py build_ext --inplace`) before running PyInstaller. Visual Studio Build Tools ("Desktop development with C++") are needed on the **build PC only**; the extension links the C runtime statically, so end users need no compiler and no Visual C++ Redistributable.
+- If the extension cannot be loaded (missing, wrong version, constants out of sync with the Python originals) the app silently starts with the Python engine and writes the reason to `data/app.log`. A C++ engine error at run time switches to the Python engine as well. Set the environment variable `CW_SNOW_BACKEND=python` to force the Python engine.
+- Check the build with `python tools/check_native.py`; compare speed with `python tools/bench_native.py`.
+
 ## Repository layout
 
 ```text
 main.py                 Application entry point
+native/                 C++ sources of the snow-physics extension (_cwnative)
+setup_native.py         Build script for the C++ extension
 advent/                 Advent calendar and event logic
 assets/                 Fonts, music, language files, images, and icon
 audio/                  Music and sound-effect management
@@ -108,6 +118,7 @@ python -m unittest tests.test_stage_a tests.test_stage_b tests.test_stage_c test
 python -m unittest tests.test_i18n tests.test_i18n_table tests.test_logviewer tests.test_snowglobe_opt tests.test_snowglobe_v200_features -v
 python -m unittest tests.test_v200_zorder tests.test_v200_snow_layers tests.test_v200_menu_floor -v
 python -m unittest tests.test_frame_diag tests.test_lag_diag tests.test_minimize_release -v
+python -m unittest tests.test_native -v
 python -m unittest tests.test_top_overlay_fit -v
 ```
 
@@ -132,7 +143,7 @@ A GUI test that cannot run because PySide6 is unavailable is reported as skipped
 
 ## Version history
 
-See [README.md](README.md) for the full Korean changelog and detailed version history. The current application version is **v2.0.0** (`core/version.py`).
+See [README.md](README.md) for the full Korean changelog and detailed version history. The current application version is **v2.1.0** (`core/version.py`).
 
 ## License
 

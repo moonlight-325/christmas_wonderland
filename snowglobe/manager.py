@@ -16,6 +16,7 @@ from decor.layer import show_layered
 
 from . import catalog as C
 from . import model as M
+from .native_physics import make_physics
 from .physics import GlobePhysics
 from .render import GlobeRenderer
 from .store import MAX_GLOBES, SnowGlobeStore
@@ -118,7 +119,7 @@ class GlobeManager(QObject):
     def _register(self, g: dict):
         self.globes[g["id"]] = g
         self.order.append(g["id"])
-        self.phys[g["id"]] = GlobePhysics(g["snow"], g["decor"])
+        self.phys[g["id"]] = make_physics(g["snow"], g["decor"])
         self.phys[g["id"]].shake_strength = g.get("shake_strength", 1.0)
         self._render(g["id"])
 

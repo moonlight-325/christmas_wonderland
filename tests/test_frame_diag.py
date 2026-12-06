@@ -41,6 +41,45 @@ class FrameDiagTest(unittest.TestCase):
         self.feed(d, 33.4)
         self.assertIn("정상", d.build([("일반#0", stat())], None))
 
+    def test_summary_ok_is_two_lines_and_rate_limited(self):
+        d = FrameDiag(33.3)
+        self.feed(d, 33.4)
+        one = d.summary([("일반#0", stat())], fake_sim())
+        self.assertEqual(len(one.splitlines()), 2)
+        self.assertIn("정상", one)
+        self.assertEqual(len(d.gaps), 0)
+        self.feed(d, 33.4)
+        self.assertIsNone(d.summary([("일반#0", stat())], fake_sim()))   # 30초 안에는 다시 남기지 않는다
+        self.assertEqual(len(d.gaps), 0)                                  # 그래도 측정값은 초기화
+        d._ok_log_t -= 31
+        self.feed(d, 33.4)
+        self.assertIsNotNone(d.summary([("일반#0", stat())], None))
+
+    def test_summary_slow_is_brief_every_time(self):
+        d = FrameDiag(33.3)
+        for _ in range(2):
+            self.feed(d, 75.0)
+            txt = d.summary([("일반#0", stat())], fake_sim(), {"모니터": "1개"})
+            lines = txt.splitlines()
+            self.assertLessEqual(len(lines), 11)                 # 예전 12줄 표 대신 짧은 줄들로
+            for ln in lines[1:]:
+                self.assertLessEqual(sum(2 if ord(c) > 0x2E7F else 1 for c in ln), 84, ln)
+            self.assertTrue(lines[0].startswith("[프레임 요약]"))
+            self.assertIn("판정   느림", txt)
+            self.assertTrue(lines[-1].startswith("    "))                 # 마지막 항목은 └ 줄(또는 그 이어짐)
+            self.assertEqual(len(d.gaps), 0)
+
+    def test_summary_slow_verbose_env_gives_full_table(self):
+        import os
+        d = FrameDiag(33.3)
+        self.feed(d, 75.0)
+        os.environ["CW_DIAG_VERBOSE"] = "1"
+        try:
+            txt = d.summary([("일반#0", stat())], fake_sim())
+        finally:
+            del os.environ["CW_DIAG_VERBOSE"]
+        self.assertIn("타이머 지연", txt)
+
     def test_due_needs_samples(self):
         d = FrameDiag()
         d.t0 -= 10

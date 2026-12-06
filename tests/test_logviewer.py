@@ -47,6 +47,7 @@ class LogViewerTests(unittest.TestCase):
         self.assertIn("-EncodedCommand", cmd)
         self.assertTrue(kw["creationflags"] & CREATE_NEW_CONSOLE)       # 앱과 분리된 새 콘솔
         self.assertNotIn("stdout", kw)                                  # 새 콘솔의 표준 출력 유지
+        self.assertNotIn("stdin", kw)                                   # 표준 핸들을 하나도 지정하지 않는다 (창 모드 EXE 에서 출력이 사라지는 원인)
         self.assertNotIn("stderr", kw)                                  # 새 콘솔의 오류 출력 유지
         self.assertNotIn("shell", kw)
 

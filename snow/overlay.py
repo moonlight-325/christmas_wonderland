@@ -336,25 +336,59 @@ class SnowOverlay(QWidget):
         x_lo, x_hi, y_lo, y_hi = pl - 40, pr, pt - 40, pb
         sprites = _SPRITES
         drawn = 0
-        for f in sim.flakes:
-            x, y = f.x, f.y
-            if x < x_lo or x > x_hi or y < y_lo or y > y_hi:
-                continue
-            if only is not None:
-                for (l, t, r, b) in only:
-                    if l - 40 <= x <= r and t - 40 <= y <= b:
-                        break
-                else:
+        rf = getattr(sim, "render_flakes", None)
+        if rf is not None:
+            # C++ 눈 엔진: 눈송이 좌표를 한 번에(배치) 받아 아래 Python 경로와 같은 규칙으로 그린다
+            xs, ys, angs, tiers, alphas = rf()
+            for x, y, ang, tier, alpha in zip(xs, ys, angs, tiers, alphas):
+                if x < x_lo or x > x_hi or y < y_lo or y > y_hi:
                     continue
-            state = 0 if (f.angle % 3.1416) < 1.5708 else 1
-            pm = sprites.get((f.tier, state, unit, f.alpha))
-            if pm is None:
-                pm = flake_pixmap(f.tier, state, unit, f.alpha)
-            draw(int(x) // unit * unit, int(y) // unit * unit, pm)     # 픽셀 격자에 정렬
-            drawn += 1
+                if only is not None:
+                    for (l, t, r, b) in only:
+                        if l - 40 <= x <= r and t - 40 <= y <= b:
+                            break
+                    else:
+                        continue
+                state = 0 if (ang % 3.1416) < 1.5708 else 1
+                pm = sprites.get((tier, state, unit, alpha))
+                if pm is None:
+                    pm = flake_pixmap(tier, state, unit, alpha)
+                draw(int(x) // unit * unit, int(y) // unit * unit, pm)     # 픽셀 격자에 정렬
+                drawn += 1
+        else:
+            for f in sim.flakes:
+                x, y = f.x, f.y
+                if x < x_lo or x > x_hi or y < y_lo or y > y_hi:
+                    continue
+                if only is not None:
+                    for (l, t, r, b) in only:
+                        if l - 40 <= x <= r and t - 40 <= y <= b:
+                            break
+                    else:
+                        continue
+                state = 0 if (f.angle % 3.1416) < 1.5708 else 1
+                pm = sprites.get((f.tier, state, unit, f.alpha))
+                if pm is None:
+                    pm = flake_pixmap(f.tier, state, unit, f.alpha)
+                draw(int(x) // unit * unit, int(y) // unit * unit, pm)     # 픽셀 격자에 정렬
+                drawn += 1
         self._drawn = drawn
         # 이동 중인 눈 덩어리 (질량이 보존된 눈): 질량의 제곱근에 비례한 크기의 눈뭉치. 화면 밖의 눈도 지우지 않고 계속 계산만 한다
         cell = sim.cell
+        rp = getattr(sim, "render_parcels", None)
+        if rp is not None:
+            for x, y, carry in zip(*rp()):
+                if x < pl - 60 or x > pr + 60 or y < pt - 400 or y > pb + 40:
+                    continue
+                if only is not None and not any(l - 60 <= x <= r + 60 and t - 400 <= y <= b + 40
+                                                for (l, t, r, b) in only):
+                    continue
+                side = max(cell, min(cell * 14, int(math.sqrt(carry) * cell)))
+                sx = int(x - side / 2) // cell * cell
+                sy = int(y - side) // cell * cell
+                p.fillRect(sx, sy, side, side, PILE_BODY)
+                p.fillRect(sx, sy, side, cell, PILE_TOP)
+            return
         for f in sim.parcels:
             x, y = f.x, f.y
             if x < pl - 60 or x > pr + 60 or y < pt - 400 or y > pb + 40:
